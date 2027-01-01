@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WarungLens — photo receipts into a clean ledger</title>
+<style>body{font-family:system-ui,sans-serif;max-width:920px;margin:2rem auto;padding:0 1rem;line-height:1.5}h1{margin-bottom:.2rem}.sub{color:#555}section{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:1rem 0}input,button,select{font:inherit;padding:.5rem;margin:.25rem 0}button{cursor:pointer}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:.4rem;text-align:left}.flag{color:#b00;font-weight:600}pre{background:#f6f6f6;padding:1rem;overflow:auto;border-radius:8px}img{max-width:320px;display:block;margin-top:.5rem}</style></head>
+<body>
+<h1>WarungLens</h1>
+<p class="sub">Snap a paper receipt or price board. Gemini reads it into a structured, checkable ledger — built for Indonesia's millions of small warung shops that still run on paper notes.</p>
+
+<section><h2>1. Try the demo (no key needed)</h2>
+<button id="demo">Load sample receipt</button>
+<p>Demo mode uses a fixed sample extraction so judges can verify the ledger math, anomaly flags and CSV export instantly.</p></section>
+
+<section><h2>2. Read a real photo with Gemini</h2>
+<label>Gemini API key (kept in memory only, never stored or sent anywhere except Google)
+<input id="key" type="password" size="44" autocomplete="off"></label><br>
+<label>Model <input id="model" value="gemini-2.5-flash" size="22"></label><br>
+<input id="photo" type="file" accept="image/*">
+<img id="preview" alt="">
+<button id="run">Extract with Gemini</button>
+<p id="status"></p></section>
+
+<section><h2>3. Ledger</h2><div id="ledger"><p>No receipt loaded yet.</p></div>
+<button id="csv" disabled>Download CSV</button></section>
+
+<section><h2>Why this future?</h2>
+<p>Small shops lose money to unreadable notes, arithmetic slips and stock they forgot they bought. WarungLens turns one photo into line items, totals that are re-checked in code (not trusted from the model), anomaly flags when the printed total disagrees, and a CSV the owner can open anywhere. The model reads; deterministic code verifies.</p></section>
+
+<script type="module">
+import { SAMPLE, checkLedger, toCSV, extractWithGemini } from './app.js';
+let current=null;
+const $=id=>document.getElementById(id);
+function render(r){current=r;const c=checkLedger(r);
+ $('ledger').innerHTML=`<p><b>${r.store||'Receipt'}</b> · ${r.date||''} · ${r.currency||''}</p>
+ <table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Line</th></tr>
+ ${r.items.map(i=>`<tr><td>${i.name}</td><td>${i.qty}</td><td>${i.unitPrice}</td><td>${i.qty*i.unitPrice}</td></tr>`).join('')}</table>
+ <p>Computed total: <b>${c.computedTotal}</b> · Printed total: <b>${r.printedTotal}</b>
+ ${c.flags.length?`<span class="flag">⚠ ${c.flags.join('; ')}</span>`:'✓ totals match'}</p>`;
+ $('csv').disabled=false;}
+$('demo').onclick=()=>render(structuredClone(SAMPLE));
+$('photo').onchange=e=>{const f=e.target.files[0];if(f)$('preview').src=URL.createObjectURL(f);};
+$('run').onclick=async()=>{const f=$('photo').files[0];
+ if(!$('key').value||!f){$('status').textContent='Add an API key and a photo first — or use the demo.';return;}
+ $('status').textContent='Asking Gemini…';
+ try{render(await extractWithGemini(f,$('key').value,$('model').value));$('status').textContent='Done.';}
+ catch(err){$('status').textContent='Error: '+err.message;}};
+$('csv').onclick=()=>{const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([toCSV(current)],{type:'text/csv'}));a.download='warunglens-ledger.csv';a.click();};
+</script></body></html>
