@@ -25,15 +25,15 @@
 <p>Small shops lose money to unreadable notes, arithmetic slips and stock they forgot they bought. WarungLens turns one photo into line items, totals that are re-checked in code (not trusted from the model), anomaly flags when the printed total disagrees, and a CSV the owner can open anywhere. The model reads; deterministic code verifies.</p></section>
 
 <script type="module">
-import { SAMPLE, checkLedger, toCSV, extractWithGemini } from './app.js';
+import { SAMPLE, checkLedger, toCSV, extractWithGemini, escapeHtml, finiteNumber } from './app.js';
 let current=null;
 const $=id=>document.getElementById(id);
 function render(r){current=r;const c=checkLedger(r);
- $('ledger').innerHTML=`<p><b>${r.store||'Receipt'}</b> · ${r.date||''} · ${r.currency||''}</p>
+ $('ledger').innerHTML=`<p><b>${escapeHtml(r.store||'Receipt')}</b> · ${escapeHtml(r.date||'')} · ${escapeHtml(r.currency||'')}</p>
  <table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Line</th></tr>
- ${r.items.map(i=>`<tr><td>${i.name}</td><td>${i.qty}</td><td>${i.unitPrice}</td><td>${i.qty*i.unitPrice}</td></tr>`).join('')}</table>
- <p>Computed total: <b>${c.computedTotal}</b> · Printed total: <b>${r.printedTotal}</b>
- ${c.flags.length?`<span class="flag">⚠ ${c.flags.join('; ')}</span>`:'✓ totals match'}</p>`;
+ ${r.items.map(i=>`<tr><td>${escapeHtml(i.name)}</td><td>${finiteNumber(i.qty)}</td><td>${finiteNumber(i.unitPrice)}</td><td>${finiteNumber(i.qty)*finiteNumber(i.unitPrice)}</td></tr>`).join('')}</table>
+ <p>Computed total: <b>${c.computedTotal}</b> · Printed total: <b>${r.printedTotal==null?'—':finiteNumber(r.printedTotal)}</b>
+ ${c.flags.length?`<span class="flag">⚠ ${escapeHtml(c.flags.join('; '))}</span>`:'✓ totals match'}</p>`;
  $('csv').disabled=false;}
 $('demo').onclick=()=>render(structuredClone(SAMPLE));
 $('photo').onchange=e=>{const f=e.target.files[0];if(f)$('preview').src=URL.createObjectURL(f);};

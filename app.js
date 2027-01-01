@@ -10,23 +10,54 @@ export const SAMPLE = {
   printedTotal: 311500
 };
 
+// Model output is untrusted (a receipt photo can carry injected text):
+// everything rendered or exported must be escaped / sanitised first.
+export function escapeHtml(v) {
+  return String(v ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// Finite number or fallback: NaN/Infinity/non-numeric strings never propagate.
+export function finiteNumber(v, fallback = 0) {
+  if (typeof v === "string" && !/[0-9]/.test(v)) return fallback;
+  const n = typeof v === "string" ? Number(v.replace(/[^0-9.\-]/g, "")) : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 export function checkLedger(r) {
   const flags = [];
   let computedTotal = 0;
-  for (const i of r.items) {
-    if (!(i.qty > 0) || !(i.unitPrice >= 0)) flags.push(`suspicious line: ${i.name}`);
-    computedTotal += i.qty * i.unitPrice;
+  const items = Array.isArray(r?.items) ? r.items : [];
+  if (!items.length) flags.push("no line items");
+  for (const i of items) {
+    const qty = finiteNumber(i?.qty, NaN), unitPrice = finiteNumber(i?.unitPrice, NaN);
+    if (!Number.isFinite(qty) || !Number.isFinite(unitPrice) || qty <= 0 || unitPrice < 0) {
+      flags.push(`suspicious line: ${i?.name ?? "item"}`);
+      continue; // never let a bad line poison the total with NaN
+    }
+    computedTotal += qty * unitPrice;
   }
-  if (r.printedTotal != null && Math.abs(computedTotal - r.printedTotal) > 0.5)
-    flags.push(`printed total ${r.printedTotal} != computed ${computedTotal} (diff ${r.printedTotal - computedTotal})`);
+  const printed = r?.printedTotal == null ? null : finiteNumber(r.printedTotal, NaN);
+  if (printed != null && !Number.isFinite(printed)) flags.push("printed total unreadable");
+  else if (printed != null && Math.abs(computedTotal - printed) > 0.5)
+    flags.push(`printed total ${printed} != computed ${computedTotal} (diff ${printed - computedTotal})`);
   return { computedTotal, flags };
 }
 
 export function toCSV(r) {
-  const esc = s => `"${String(s).replaceAll('"', '""')}"`;
+  // CSV/formula injection: a cell starting with = + - @ (or tab/CR, optionally
+  // after spaces) executes as a formula in Excel/Sheets. Neutralise with a
+  // leading apostrophe, then apply standard CSV quoting.
+  const esc = v => {
+    let s = String(v ?? "");
+    if (/^[\s\t\r]*[=+\-@|%]/.test(s)) s = "'" + s;
+    return `"${s.replaceAll('"', '""')}"`;
+  };
   const rows = [["store","date","currency","item","qty","unitPrice","lineTotal"]];
-  for (const i of r.items)
-    rows.push([r.store||"", r.date||"", r.currency||"", i.name, i.qty, i.unitPrice, i.qty*i.unitPrice]);
+  for (const i of (Array.isArray(r?.items) ? r.items : [])) {
+    const qty = finiteNumber(i?.qty), unitPrice = finiteNumber(i?.unitPrice);
+    rows.push([r.store||"", r.date||"", r.currency||"", i?.name ?? "item",
+               qty, unitPrice, qty * unitPrice]);
+  }
   return rows.map(row => row.map(esc).join(",")).join("\n") + "\n";
 }
 
@@ -34,13 +65,19 @@ export function parseExtraction(text) {
   const clean = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   const obj = JSON.parse(clean);
   if (!Array.isArray(obj.items)) throw new Error("extraction has no items array");
+  obj.store = obj.store == null ? null : String(obj.store);
+  obj.date = obj.date == null ? null : String(obj.date);
+  obj.currency = String(obj.currency ?? "IDR");
   obj.items = obj.items.map(i => ({
-    name: String(i.name ?? "item"),
-    qty: Number(i.qty ?? 1),
-    unitPrice: Number(i.unitPrice ?? i.unit_price ?? 0)
+    name: String(i?.name ?? "item"),
+    qty: finiteNumber(i?.qty ?? 1),
+    unitPrice: finiteNumber(i?.unitPrice ?? i?.unit_price ?? 0)
   }));
   obj.printedTotal = obj.printedTotal ?? obj.printed_total ?? null;
-  if (obj.printedTotal != null) obj.printedTotal = Number(obj.printedTotal);
+  if (obj.printedTotal != null) {
+    const n = finiteNumber(obj.printedTotal, NaN);
+    obj.printedTotal = Number.isFinite(n) ? n : null;
+  }
   return obj;
 }
 

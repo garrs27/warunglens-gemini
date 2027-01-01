@@ -28,3 +28,32 @@ assert.equal(r.printedTotal, 10000);
 assert.throws(() => parseExtraction('{"nope":1}'), /no items/);
 
 console.log("ALL-TESTS-PASS");
+
+// --- Security regressions (Lane6e): XSS / NaN / CSV injection ---
+import { escapeHtml, finiteNumber } from "./app.js";
+// XSS: model-extracted strings must never reach innerHTML raw
+assert.equal(escapeHtml('<img src=x onerror="alert(1)">'),
+  "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+assert.equal(escapeHtml("a & 'b'"), "a &amp; &#39;b&#39;");
+// NaN/Infinity never poison totals or flags
+assert.equal(finiteNumber("abc"), 0);
+assert.equal(finiteNumber(Infinity), 0);
+c = checkLedger({ items: [{ name: "x", qty: "abc", unitPrice: NaN },
+                          { name: "ok", qty: 2, unitPrice: 5000 }],
+                  printedTotal: "bukan angka" });
+assert.equal(c.computedTotal, 10000);
+assert.ok(Number.isFinite(c.computedTotal));
+assert.match(c.flags.join(), /suspicious line: x/);
+assert.match(c.flags.join(), /printed total unreadable/);
+const bad = parseExtraction('{"store":"<script>1</script>","items":[null,{"name":"Teh","qty":"NaN","unitPrice":"Infinity"}],"printedTotal":"xyz"}');
+assert.equal(bad.items[1].qty, 0); assert.equal(bad.items[1].unitPrice, 0);
+assert.equal(bad.printedTotal, null);
+// CSV formula injection: =, +, -, @, leading-space variants neutralised
+const evil = toCSV({ store: "=cmd|' /C calc'!A0", date: "2027-01-01", currency: "IDR",
+  items: [{ name: "@SUM(1+1)", qty: 1, unitPrice: 100 },
+          { name: "  +2+2", qty: "abc", unitPrice: NaN },
+          { name: "-2+3", qty: 1, unitPrice: 5 }] });
+assert.match(evil, /"'=cmd/); assert.match(evil, /"'@SUM/);
+assert.match(evil, /"' {2}\+2\+2"/); assert.match(evil, /"'-2\+3"/);
+assert.doesNotMatch(evil, /NaN/);
+console.log("SECURITY-TESTS-PASS");
